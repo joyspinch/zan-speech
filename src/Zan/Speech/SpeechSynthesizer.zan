@@ -4,9 +4,10 @@ using System.Threading;
 namespace Zan.Speech;
 
 // 跨平台系统语音合成客户端。
+[ThreadSafe]
 public class SpeechSynthesizer {
-    private ISpeechBackend backend;
-    private SpeechOptions defaultOptions;
+    private readonly ISpeechBackend backend;
+    private readonly SpeechOptions defaultOptions;
 
     public SpeechSynthesizer(ISpeechBackend backend = null) {
         this.backend = backend != null ? backend : new PlatformSpeechBackend();
@@ -29,6 +30,13 @@ public class SpeechSynthesizer {
     }
 
     public async bool SpeakAsync(string text, SpeechOptions options = null) {
-        return await Task.Run(() => this.Speak(text, options));
+        SpeechOptions src = options != null ? options : this.defaultOptions;
+        string voice = src.Voice;
+        int rateWpm = src.RateWpm;
+        int volume = src.Volume;
+        return await Task.Run(() => {
+            SpeechOptions snap = new SpeechOptions().WithVoice(voice).WithRate(rateWpm).WithVolume(volume);
+            return this.Speak(text, snap);
+        });
     }
 }
