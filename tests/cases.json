@@ -1,0 +1,7 @@
+{
+  "speech_core": {
+    "arc": true,
+    "out": "tests/conformance/speech_core.out",
+    "src": "tests/conformance/speech_core.zan"
+  }
+}
