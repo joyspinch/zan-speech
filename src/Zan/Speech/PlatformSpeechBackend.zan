@@ -8,7 +8,7 @@ public class PlatformSpeechBackend : ISpeechBackend {
     public string BackendName() {
 #if MACOS
         return "macOS.Say";
-#elif LINUX
+#elif LINUX && !ANDROID && !OHOS
         return "Linux.eSpeakNG";
 #elif WINDOWS
         return "Windows.SAPI";
@@ -36,7 +36,7 @@ public class PlatformSpeechBackend : ISpeechBackend {
             }
             voices.Add(new SpeechVoiceInfo(name, locale, ""));
         }
-#elif LINUX
+#elif LINUX && !ANDROID && !OHOS
         List<string> args = new List<string>();
         args.Add("--voices");
         ProcessResult res = Process.CaptureSafe("espeak-ng", args, 3000);
@@ -114,7 +114,7 @@ public class PlatformSpeechBackend : ISpeechBackend {
         args.Add("--");
         args.Add(text);
         return Process.RunSafe("/usr/bin/say", args, 30000) == 0;
-#elif LINUX
+#elif LINUX && !ANDROID && !OHOS
         List<string> args = new List<string>();
         if (opts.Voice.Length > 0) {
             args.Add("-v");
@@ -164,7 +164,7 @@ public class PlatformSpeechBackend : ISpeechBackend {
         args.Add("--");
         args.Add(text);
         return Process.RunSafe("/usr/bin/say", args, 30000) == 0;
-#elif LINUX
+#elif LINUX && !ANDROID && !OHOS
         List<string> args = new List<string>();
         if (opts.Voice.Length > 0) {
             args.Add("-v");
