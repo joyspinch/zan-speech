@@ -198,7 +198,13 @@ public class PlatformSpeechBackend : ISpeechBackend {
 
 #if WINDOWS
     private static string EscapePowerShellSingleQuoted(string input) {
-        return input.Replace("'", "''");
+        if (input == null) { return ""; }
+        return input.Replace("\0", "")
+            .Replace("'", "''")
+            .Replace("\u2018", "\u2018\u2018")
+            .Replace("\u2019", "\u2019\u2019")
+            .Replace("\u201A", "\u201A\u201A")
+            .Replace("\u201B", "\u201B\u201B");
     }
 #endif
 }
