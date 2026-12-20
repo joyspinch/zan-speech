@@ -27,14 +27,15 @@ public class PlatformSpeechBackend : ISpeechBackend {
         for (int i = 0; i < res.lines.Count; i = i + 1) {
             string line = res.lines[i].Trim();
             if (line.Length == 0) { continue; }
-            int sp = line.IndexOf(" ");
-            string name = sp > 0 ? line.Substring(0, sp) : line;
-            string locale = "";
             int hash = line.IndexOf("#");
-            if (sp > 0 && hash > sp) {
-                locale = line.Substring(sp, hash - sp).Trim();
+            string head = hash >= 0 ? line.Substring(0, hash).Trim() : line;
+            if (head.Length == 0) { continue; }
+            int lastSp = head.LastIndexOf(" ");
+            string name = lastSp > 0 ? head.Substring(0, lastSp).Trim() : head;
+            string locale = lastSp > 0 ? head.Substring(lastSp + 1, head.Length - lastSp - 1).Trim() : "";
+            if (name.Length > 0) {
+                voices.Add(new SpeechVoiceInfo(name, locale, ""));
             }
-            voices.Add(new SpeechVoiceInfo(name, locale, ""));
         }
 #elif LINUX && !ANDROID && !OHOS
         List<string> args = new List<string>();
