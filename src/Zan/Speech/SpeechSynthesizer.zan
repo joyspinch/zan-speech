@@ -1,32 +1,270 @@
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 
 namespace Zan.Speech;
 
-// 跨平台系统语音合成客户端。
+// 跨平台系统语音合成器（单层扁平门面：默认直连 macOS /usr/bin/say、Linux espeak-ng、Windows SAPI；支持无音频设备内存仿真）。
 [ThreadSafe]
 public class SpeechSynthesizer {
-    private readonly ISpeechBackend backend;
+    private readonly bool simulated;
     private readonly SpeechOptions defaultOptions;
+    private readonly object sync = new object();
+    private List<string> simSpokenTexts;
+    private List<string> simOutputFiles;
+    private int simLastRate;
 
-    public SpeechSynthesizer(ISpeechBackend backend = null) {
-        this.backend = backend != null ? backend : new PlatformSpeechBackend();
+    public SpeechSynthesizer(bool simulated = false) {
+        this.simulated = simulated;
         this.defaultOptions = new SpeechOptions();
+        if (simulated) {
+            this.simSpokenTexts = new List<string>();
+            this.simOutputFiles = new List<string>();
+            this.simLastRate = 0;
+        }
     }
 
-    public string BackendName { get { return this.backend.BackendName(); } }
+    public static SpeechSynthesizer CreateSimulated() {
+        return new SpeechSynthesizer(true);
+    }
+
     public SpeechOptions DefaultOptions { get { return this.defaultOptions; } }
+    public bool IsSimulated { get { return this.simulated; } }
+
+    public string BackendName {
+        get {
+            if (this.simulated) { return "Mock.Speech"; }
+#if MACOS
+            return "macOS.Say";
+#elif LINUX && !ANDROID && !OHOS
+            return "Linux.eSpeakNG";
+#elif WINDOWS
+            return "Windows.SAPI";
+#else
+            return "Unsupported.Speech";
+#endif
+        }
+    }
+
+    public int SpokenCount {
+        get {
+            if (!this.simulated) { return 0; }
+            lock (this.sync) { return this.simSpokenTexts.Count; }
+        }
+    }
+
+    public int LastRate {
+        get {
+            if (!this.simulated) { return 0; }
+            lock (this.sync) { return this.simLastRate; }
+        }
+    }
+
+    public string LastSpokenText() {
+        if (!this.simulated) { return ""; }
+        lock (this.sync) {
+            return this.simSpokenTexts.Count > 0 ? this.simSpokenTexts[this.simSpokenTexts.Count - 1] : "";
+        }
+    }
+
+    public static bool IsSafeVoiceName(string voice) {
+        if (voice == null || voice.Length == 0) { return true; }
+        if (voice.Length > 128 || (voice[0] & 255) == 45) { return false; }
+        for (int i = 0; i < voice.Length; i = i + 1) {
+            int b = voice[i] & 255;
+            if (b < 32 || b == 127) { return false; }
+        }
+        return true;
+    }
+
+    public static bool IsSafeOutputPath(string path) {
+        if (path == null || path.Length == 0 || path.Length > 4096) { return false; }
+        if ((path[0] & 255) == 45) { return false; }
+        for (int i = 0; i < path.Length; i = i + 1) {
+            int b = path[i] & 255;
+            if (b == 0 || b == 10 || b == 13) { return false; }
+        }
+        return true;
+    }
+
+    private static int ClampRate(int rate) {
+        if (rate < 50) { return 50; }
+        if (rate > 600) { return 600; }
+        return rate;
+    }
+
+    private static int ClampVolume(int vol) {
+        if (vol < 0) { return 0; }
+        if (vol > 100) { return 100; }
+        return vol;
+    }
 
     public List<SpeechVoiceInfo> ListVoices() {
-        return this.backend.ListVoices();
+        List<SpeechVoiceInfo> voices = new List<SpeechVoiceInfo>();
+        if (this.simulated) {
+            voices.Add(new SpeechVoiceInfo("Tingting", "zh_CN", "Mandarin"));
+            voices.Add(new SpeechVoiceInfo("Samantha", "en_US", "English"));
+            return voices;
+        }
+#if MACOS
+        List<string> args = new List<string>();
+        args.Add("-v");
+        args.Add("?");
+        ProcessResult res = Process.CaptureSafe("/usr/bin/say", args, 3000);
+        for (int i = 0; i < res.lines.Count; i = i + 1) {
+            string line = res.lines[i].Trim();
+            if (line.Length == 0) { continue; }
+            int hash = line.IndexOf("#");
+            string head = hash >= 0 ? line.Substring(0, hash).Trim() : line;
+            if (head.Length == 0) { continue; }
+            int lastSp = head.LastIndexOf(" ");
+            string name = lastSp > 0 ? head.Substring(0, lastSp).Trim() : head;
+            string locale = lastSp > 0 ? head.Substring(lastSp + 1, head.Length - lastSp - 1).Trim() : "";
+            if (name.Length > 0) {
+                voices.Add(new SpeechVoiceInfo(name, locale, ""));
+            }
+        }
+#elif LINUX && !ANDROID && !OHOS
+        List<string> args = new List<string>();
+        args.Add("--voices");
+        ProcessResult res = Process.CaptureSafe("espeak-ng", args, 3000);
+        for (int i = 1; i < res.lines.Count; i = i + 1) {
+            string line = res.lines[i].Trim();
+            if (line.Length > 0) {
+                voices.Add(new SpeechVoiceInfo(line, "", "espeak-ng"));
+            }
+        }
+#elif WINDOWS
+        List<string> args = new List<string>();
+        args.Add("-NoProfile");
+        args.Add("-NonInteractive");
+        args.Add("-Command");
+        args.Add("Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name + '|' + $_.VoiceInfo.Culture.Name }");
+        ProcessResult res = Process.CaptureSafe("powershell.exe", args, 5000);
+        for (int i = 0; i < res.lines.Count; i = i + 1) {
+            string line = res.lines[i].Trim();
+            if (line.Length == 0) { continue; }
+            int sep = line.IndexOf("|");
+            string name = sep > 0 ? line.Substring(0, sep) : line;
+            string locale = sep > 0 ? line.Substring(sep + 1, line.Length - sep - 1) : "";
+            voices.Add(new SpeechVoiceInfo(name, locale, "SAPI"));
+        }
+#endif
+        return voices;
     }
 
     public bool Speak(string text, SpeechOptions options = null) {
-        return this.backend.Speak(text, options != null ? options : this.defaultOptions);
+        if (text == null || text.Length == 0) { return false; }
+        SpeechOptions opts = options != null ? options : this.defaultOptions;
+        if (!SpeechSynthesizer.IsSafeVoiceName(opts.Voice)) { return false; }
+        if (this.simulated) {
+            lock (this.sync) {
+                this.simSpokenTexts.Add(text);
+                this.simLastRate = opts.RateWpm;
+                return true;
+            }
+        }
+        int rate = SpeechSynthesizer.ClampRate(opts.RateWpm);
+        int vol = SpeechSynthesizer.ClampVolume(opts.Volume);
+#if MACOS
+        List<string> args = new List<string>();
+        if (opts.Voice.Length > 0) {
+            args.Add("-v");
+            args.Add(opts.Voice);
+        }
+        args.Add("-r");
+        args.Add(rate.ToString());
+        args.Add("--");
+        args.Add(text);
+        return Process.RunSafe("/usr/bin/say", args, 30000) == 0;
+#elif LINUX && !ANDROID && !OHOS
+        List<string> args = new List<string>();
+        if (opts.Voice.Length > 0) {
+            args.Add("-v");
+            args.Add(opts.Voice);
+        }
+        args.Add("-s");
+        args.Add(rate.ToString());
+        args.Add("-a");
+        args.Add((vol * 2).ToString());
+        args.Add("--");
+        args.Add(text);
+        return Process.RunSafe("espeak-ng", args, 30000) == 0;
+#elif WINDOWS
+        string safeText = SpeechSynthesizer.EscapePowerShellSingleQuoted(text);
+        string script = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; ";
+        if (opts.Voice.Length > 0) {
+            script = script + "$s.SelectVoice('" + SpeechSynthesizer.EscapePowerShellSingleQuoted(opts.Voice) + "'); ";
+        }
+        script = script + "$s.Volume = " + vol.ToString() + "; $s.Speak('" + safeText + "')";
+        List<string> args = new List<string>();
+        args.Add("-NoProfile");
+        args.Add("-NonInteractive");
+        args.Add("-Command");
+        args.Add(script);
+        return Process.RunSafe("powershell.exe", args, 30000) == 0;
+#else
+        return false;
+#endif
     }
 
     public bool SynthesizeToFile(string text, string outputPath, SpeechOptions options = null) {
-        return this.backend.SynthesizeToFile(text, outputPath, options != null ? options : this.defaultOptions);
+        if (text == null || text.Length == 0 || !SpeechSynthesizer.IsSafeOutputPath(outputPath)) { return false; }
+        SpeechOptions opts = options != null ? options : this.defaultOptions;
+        if (!SpeechSynthesizer.IsSafeVoiceName(opts.Voice)) { return false; }
+        if (this.simulated) {
+            lock (this.sync) {
+                this.simSpokenTexts.Add(text);
+                this.simOutputFiles.Add(outputPath);
+                this.simLastRate = opts.RateWpm;
+                return true;
+            }
+        }
+        int rate = SpeechSynthesizer.ClampRate(opts.RateWpm);
+        int vol = SpeechSynthesizer.ClampVolume(opts.Volume);
+#if MACOS
+        List<string> args = new List<string>();
+        if (opts.Voice.Length > 0) {
+            args.Add("-v");
+            args.Add(opts.Voice);
+        }
+        args.Add("-r");
+        args.Add(rate.ToString());
+        args.Add("-o");
+        args.Add(outputPath);
+        args.Add("--");
+        args.Add(text);
+        return Process.RunSafe("/usr/bin/say", args, 30000) == 0;
+#elif LINUX && !ANDROID && !OHOS
+        List<string> args = new List<string>();
+        if (opts.Voice.Length > 0) {
+            args.Add("-v");
+            args.Add(opts.Voice);
+        }
+        args.Add("-s");
+        args.Add(rate.ToString());
+        args.Add("-w");
+        args.Add(outputPath);
+        args.Add("--");
+        args.Add(text);
+        return Process.RunSafe("espeak-ng", args, 30000) == 0;
+#elif WINDOWS
+        string safeText = SpeechSynthesizer.EscapePowerShellSingleQuoted(text);
+        string safeOut = SpeechSynthesizer.EscapePowerShellSingleQuoted(outputPath);
+        string script = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; ";
+        if (opts.Voice.Length > 0) {
+            script = script + "$s.SelectVoice('" + SpeechSynthesizer.EscapePowerShellSingleQuoted(opts.Voice) + "'); ";
+        }
+        script = script + "$s.Volume = " + vol.ToString() + "; $s.SetOutputToWaveFile('" + safeOut + "'); $s.Speak('" + safeText + "'); $s.Dispose()";
+        List<string> args = new List<string>();
+        args.Add("-NoProfile");
+        args.Add("-NonInteractive");
+        args.Add("-Command");
+        args.Add(script);
+        return Process.RunSafe("powershell.exe", args, 30000) == 0;
+#else
+        return false;
+#endif
     }
 
     public async bool SpeakAsync(string text, SpeechOptions options = null) {
@@ -39,4 +277,16 @@ public class SpeechSynthesizer {
             return this.Speak(text, snap);
         });
     }
+
+#if WINDOWS
+    private static string EscapePowerShellSingleQuoted(string input) {
+        if (input == null) { return ""; }
+        return input.Replace("\0", "")
+            .Replace("'", "''")
+            .Replace("\u2018", "\u2018\u2018")
+            .Replace("\u2019", "\u2019\u2019")
+            .Replace("\u201A", "\u201A\u201A")
+            .Replace("\u201B", "\u201B\u201B");
+    }
+#endif
 }
