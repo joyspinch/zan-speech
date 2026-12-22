@@ -87,18 +87,6 @@ public class SpeechSynthesizer {
         return true;
     }
 
-    private static int ClampRate(int rate) {
-        if (rate < 50) { return 50; }
-        if (rate > 600) { return 600; }
-        return rate;
-    }
-
-    private static int ClampVolume(int vol) {
-        if (vol < 0) { return 0; }
-        if (vol > 100) { return 100; }
-        return vol;
-    }
-
     public List<SpeechVoiceInfo> ListVoices() {
         List<SpeechVoiceInfo> voices = new List<SpeechVoiceInfo>();
         if (this.simulated) {
@@ -164,8 +152,8 @@ public class SpeechSynthesizer {
                 return true;
             }
         }
-        int rate = SpeechSynthesizer.ClampRate(opts.RateWpm);
-        int vol = SpeechSynthesizer.ClampVolume(opts.Volume);
+        int rate = DetMath.Clamp(opts.RateWpm, 50, 600);
+        int vol = DetMath.Clamp(opts.Volume, 0, 100);
 #if MACOS
         List<string> args = new List<string>();
         if (opts.Voice.Length > 0) {
@@ -220,8 +208,8 @@ public class SpeechSynthesizer {
                 return true;
             }
         }
-        int rate = SpeechSynthesizer.ClampRate(opts.RateWpm);
-        int vol = SpeechSynthesizer.ClampVolume(opts.Volume);
+        int rate = DetMath.Clamp(opts.RateWpm, 50, 600);
+        int vol = DetMath.Clamp(opts.Volume, 0, 100);
 #if MACOS
         List<string> args = new List<string>();
         if (opts.Voice.Length > 0) {
