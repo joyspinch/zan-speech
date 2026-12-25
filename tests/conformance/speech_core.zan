@@ -8,7 +8,7 @@ public class Program {
         List<SpeechVoiceInfo> voices = tts.ListVoices();
         SpeechOptions opts = new SpeechOptions().WithVoice("Tingting").WithRate(210).WithVolume(90);
         bool s1 = tts.Speak("收款成功 28.5 元", opts);
-        bool s2 = tts.SynthesizeToFile("Alert line 3", "/tmp/alert.aiff", opts);
+        bool s2 = tts.SynthesizeToFile("Alert line 3", "build/_probe/alert.aiff", opts);
         Console.WriteLine("mock=" + voices.Count.ToString() + "|" + (s1 ? "1" : "0") + "|" + (s2 ? "1" : "0") + "|" + tts.SpokenCount.ToString() + "|" + tts.LastRate.ToString());
 
         SpeechSynthesizer native = new SpeechSynthesizer();
