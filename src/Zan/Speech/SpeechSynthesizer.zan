@@ -17,6 +17,8 @@ public class SpeechSynthesizer {
     public SpeechSynthesizer(bool simulated = false) {
         this.simulated = simulated;
         this.defaultOptions = new SpeechOptions();
+        this.simSpokenTexts = new List<string>();
+        this.simOutputFiles = new List<string>();
         if (simulated) {
             this.simSpokenTexts = new List<string>();
             this.simOutputFiles = new List<string>();
