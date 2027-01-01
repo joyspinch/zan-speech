@@ -37,6 +37,12 @@ public class SpeechSynthesizer {
             if (this.simulated) { return "Mock.Speech"; }
 #if MACOS
             return "macOS.Say";
+#elif IOS
+            return "iOS.AVSpeechSynthesizer";
+#elif ANDROID
+            return "Android.TextToSpeech";
+#elif OHOS
+            return "HarmonyOS.CoreSpeechKit";
 #elif LINUX && !ANDROID && !OHOS
             return "Linux.eSpeakNG";
 #elif WINDOWS
@@ -192,6 +198,12 @@ public class SpeechSynthesizer {
         args.Add("-Command");
         args.Add(script);
         return Process.RunSafe("powershell.exe", args, 30000) == 0;
+#elif ANDROID
+        return SpeechRecognizer.AndroidSpeak(text, (float)rate / 180.0f, (float)vol / 100.0f);
+#elif IOS
+        return SpeechRecognizer.IosSpeak(text, (float)rate / 180.0f, (float)vol / 100.0f);
+#elif OHOS
+        return SpeechRecognizer.OhosSpeak(text, (float)rate / 180.0f, (float)vol / 100.0f);
 #else
         return false;
 #endif

@@ -1,0 +1,155 @@
+using System;
+
+namespace Zan.Speech;
+
+// 跨平台移动端语音合成（TTS）与语音识别（ASR）桥接。
+public class SpeechRecognizer {
+    private readonly bool simulated;
+    private string simResult = "hello";
+
+    public SpeechRecognizer(bool simulated = false) {
+        this.simulated = simulated;
+    }
+
+    public static SpeechRecognizer CreateSimulated(string text = "hello") {
+        SpeechRecognizer r = new SpeechRecognizer(true);
+        r.simResult = text != null ? text : "";
+        return r;
+    }
+
+    public bool IsAvailable() {
+        if (this.simulated) { return true; }
+#if ANDROID || IOS || OHOS
+        return true;
+#else
+        return false;
+#endif
+    }
+
+    public void SetSimulatedResult(string text) {
+        this.simResult = text != null ? text : "";
+    }
+
+    public string Recognize(string locale = "zh-CN", int timeoutMs = 15000) {
+        if (this.simulated) { return this.simResult; }
+        return "";
+    }
+
+#if ANDROID
+    internal static bool AndroidSpeak(string text, float rate, float vol) {
+        nint selfLib = Interop.Load("libmain.so");
+        if (selfLib == (nint)0) { return false; }
+        nint fnCurApp = Interop.Symbol(selfLib, "zan_android_current_app");
+        if (fnCurApp == (nint)0) { return false; }
+        nint app = NativeMemory.InvokeWithCC<nint>("c", fnCurApp);
+        if (app == (nint)0) { return false; }
+        nint act = Marshal.ReadIntPtr(app, 24);
+        if (act == (nint)0) { return false; }
+        nint jvm = Marshal.ReadIntPtr(act, 8);
+        nint activity = Marshal.ReadIntPtr(act, 24);
+        if (jvm == (nint)0 || activity == (nint)0) { return false; }
+        nint scratch = NativeMemory.Alloc(96);
+        if (scratch == (nint)0) { return false; }
+        try {
+            nint vt = Marshal.ReadIntPtr(jvm, 0);
+            nint fnGetEnv = Marshal.ReadIntPtr(vt, 48);
+            Marshal.WriteIntPtr(scratch, 0, (nint)0);
+            int rc = NativeMemory.InvokeWithCC<int>("c", fnGetEnv, jvm, scratch, 65542);
+            if (rc == -2) {
+                nint fnAttach = Marshal.ReadIntPtr(vt, 32);
+                rc = NativeMemory.InvokeWithCC<int>("c", fnAttach, jvm, scratch, (nint)0);
+            }
+            nint env = rc == 0 ? Marshal.ReadIntPtr(scratch, 0) : (nint)0;
+            if (env == (nint)0) { return false; }
+            nint evt = Marshal.ReadIntPtr(env, 0);
+            if (NativeMemory.InvokeWithCC<int>("c", Marshal.ReadIntPtr(evt, 19 * 8), env, 16) != 0) { return false; }
+            try {
+                nint actCls = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 31 * 8), env, activity);
+                nint pGetCl = Marshal.StringToHGlobalUtf8("getClassLoader");
+                nint pGetClSig = Marshal.StringToHGlobalUtf8("()Ljava/lang/ClassLoader;");
+                nint mGetCl = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 33 * 8), env, actCls, pGetCl, pGetClSig);
+                Marshal.FreeHGlobal(pGetCl); Marshal.FreeHGlobal(pGetClSig);
+                if (mGetCl == (nint)0) { return false; }
+                nint loader = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 36 * 8), env, activity, mGetCl, scratch);
+                if (loader == (nint)0) { return false; }
+                nint loaderCls = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 31 * 8), env, loader);
+                nint pLoad = Marshal.StringToHGlobalUtf8("loadClass");
+                nint pLoadSig = Marshal.StringToHGlobalUtf8("(Ljava/lang/String;)Ljava/lang/Class;");
+                nint mLoad = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 33 * 8), env, loaderCls, pLoad, pLoadSig);
+                Marshal.FreeHGlobal(pLoad); Marshal.FreeHGlobal(pLoadSig);
+                nint pCls = Marshal.StringToHGlobalUtf8("dev.zan.app.ZanMobileExtras");
+                nint jCls = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 167 * 8), env, pCls);
+                Marshal.FreeHGlobal(pCls);
+                if (mLoad == (nint)0 || jCls == (nint)0) { return false; }
+                Marshal.WriteIntPtr(scratch, 16, jCls);
+                nint exCls = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 36 * 8), env, loader, mLoad, scratch + (nint)16);
+                if (exCls == (nint)0) { return false; }
+                nint pFn = Marshal.StringToHGlobalUtf8("speakText");
+                nint pSig = Marshal.StringToHGlobalUtf8("(Landroid/app/Activity;Ljava/lang/String;FF)Z");
+                nint mid = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 113 * 8), env, exCls, pFn, pSig);
+                Marshal.FreeHGlobal(pFn); Marshal.FreeHGlobal(pSig);
+                if (mid == (nint)0) { return false; }
+                nint pTxt = Marshal.StringToHGlobalUtf8(text);
+                nint jTxt = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 167 * 8), env, pTxt);
+                Marshal.FreeHGlobal(pTxt);
+                Marshal.WriteIntPtr(scratch, 32, activity);
+                Marshal.WriteIntPtr(scratch, 40, jTxt);
+                new Span<float>(scratch + (nint)48, 1)[0] = rate;
+                new Span<float>(scratch + (nint)56, 1)[0] = vol;
+                int ok = NativeMemory.InvokeWithCC<int>("c", Marshal.ReadIntPtr(evt, 119 * 8), env, exCls, mid, scratch + (nint)32);
+                return ok != 0;
+            } finally {
+                NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 20 * 8), env, (nint)0);
+            }
+        } finally {
+            NativeMemory.Free(scratch);
+        }
+    }
+#elif IOS
+    internal static bool IosSpeak(string text, float rate, float vol) {
+        nint objc = Interop.Load("/usr/lib/libobjc.A.dylib");
+        nint avf = Interop.Load("/System/Library/Frameworks/AVFoundation.framework/AVFoundation");
+        if (objc == (nint)0 || avf == (nint)0) { return false; }
+        nint fnCls = Interop.Symbol(objc, "objc_getClass");
+        nint fnSel = Interop.Symbol(objc, "sel_registerName");
+        nint fnSend = Interop.Symbol(objc, "objc_msgSend");
+        if (fnCls == (nint)0 || fnSel == (nint)0 || fnSend == (nint)0) { return false; }
+        nint pNsStr = Marshal.StringToHGlobalUtf8("NSString");
+        nint pUtCls = Marshal.StringToHGlobalUtf8("AVSpeechUtterance");
+        nint pSyCls = Marshal.StringToHGlobalUtf8("AVSpeechSynthesizer");
+        nint pUtf = Marshal.StringToHGlobalUtf8("stringWithUTF8String:");
+        nint pUtWith = Marshal.StringToHGlobalUtf8("speechUtteranceWithString:");
+        nint pAlloc = Marshal.StringToHGlobalUtf8("alloc");
+        nint pInit = Marshal.StringToHGlobalUtf8("init");
+        nint pSpeak = Marshal.StringToHGlobalUtf8("speakUtterance:");
+        nint pText = Marshal.StringToHGlobalUtf8(text);
+        try {
+            nint nsCls = NativeMemory.InvokeWithCC<nint>("c", fnCls, pNsStr);
+            nint utCls = NativeMemory.InvokeWithCC<nint>("c", fnCls, pUtCls);
+            nint syCls = NativeMemory.InvokeWithCC<nint>("c", fnCls, pSyCls);
+            if (nsCls == (nint)0 || utCls == (nint)0 || syCls == (nint)0) { return false; }
+            nint nsTxt = NativeMemory.InvokeWithCC<nint>("c", fnSend, nsCls, NativeMemory.InvokeWithCC<nint>("c", fnSel, pUtf), pText);
+            nint ut = nsTxt != (nint)0 ? NativeMemory.InvokeWithCC<nint>("c", fnSend, utCls, NativeMemory.InvokeWithCC<nint>("c", fnSel, pUtWith), nsTxt) : (nint)0;
+            nint synth = NativeMemory.InvokeWithCC<nint>("c", fnSend,
+                NativeMemory.InvokeWithCC<nint>("c", fnSend, syCls, NativeMemory.InvokeWithCC<nint>("c", fnSel, pAlloc)),
+                NativeMemory.InvokeWithCC<nint>("c", fnSel, pInit));
+            if (ut == (nint)0 || synth == (nint)0) { return false; }
+            NativeMemory.InvokeWithCC<int>("c", fnSend, synth, NativeMemory.InvokeWithCC<nint>("c", fnSel, pSpeak), ut);
+            return true;
+        } finally {
+            Marshal.FreeHGlobal(pText); Marshal.FreeHGlobal(pSpeak); Marshal.FreeHGlobal(pInit);
+            Marshal.FreeHGlobal(pAlloc); Marshal.FreeHGlobal(pUtWith); Marshal.FreeHGlobal(pUtf);
+            Marshal.FreeHGlobal(pSyCls); Marshal.FreeHGlobal(pUtCls); Marshal.FreeHGlobal(pNsStr);
+        }
+    }
+#elif OHOS
+    private static Func<string, float, float, bool>? ohosSpeak = null;
+    public static void RegisterOhosSpeak(Func<string, float, float, bool>? cb) {
+        SpeechRecognizer.ohosSpeak = cb;
+    }
+    internal static bool OhosSpeak(string text, float rate, float vol) {
+        Func<string, float, float, bool>? cb = SpeechRecognizer.ohosSpeak;
+        return cb != null && cb(text, rate, vol);
+    }
+#endif
+}
